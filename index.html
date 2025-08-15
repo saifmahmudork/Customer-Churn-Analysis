@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Churn/CLV Demo</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; margin: 32px; }
+    .card { border: 1px solid #ddd; border-radius: 12px; padding: 16px; margin-bottom: 20px; }
+    h2 { margin: 0 0 12px; }
+    label { display: block; margin-top: 8px; font-weight: 600; }
+    input, select, button, textarea { padding: 8px; border-radius: 8px; border: 1px solid #ccc; width: 100%; max-width: 420px; }
+    .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+    .pill { display: inline-block; padding: 4px 10px; border-radius: 999px; background: #f2f2f2; margin-right: 6px; font-size: 12px;}
+    .ok { color: #2563eb; }
+    .err { color: #b91c1c; }
+    pre { background: #0b1021; color: #e4e7ef; padding: 12px; border-radius: 8px; overflow-x:auto; }
+    .actions { display:flex; gap:12px; flex-wrap:wrap; margin-top:12px; }
+  </style>
+</head>
+<body>
+  <h1>Customer Churn & CLV — Flask API Demo</h1>
+  <div class="card" id="statusCard">
+    <h2>API Status</h2>
+    <div id="status"></div>
+  </div>
+
+  <div class="card">
+    <h2>Single Prediction</h2>
+    <div class="row">
+      <div>
+        <label>CustomerID</label>
+        <input id="CustomerID" type="text" placeholder="e.g., 12345" />
+      </div>
+      <div>
+        <label>Age</label>
+        <input id="Age" type="number" step="1" placeholder="e.g., 45" />
+      </div>
+      <div>
+        <label>Tenure (months)</label>
+        <input id="Tenure" type="number" step="1" placeholder="e.g., 18" />
+      </div>
+      <div>
+        <label>MonthlyCharges</label>
+        <input id="MonthlyCharges" type="number" step="0.01" placeholder="e.g., 72.50" />
+      </div>
+      <div>
+        <label>TotalCharges</label>
+        <input id="TotalCharges" type="number" step="0.01" placeholder="e.g., 1305.00" />
+      </div>
+      <div>
+        <label>Gender</label>
+        <select id="Gender"></select>
+      </div>
+      <div>
+        <label>ContractType</label>
+        <select id="ContractType"></select>
+      </div>
+      <div>
+        <label>InternetService</label>
+        <select id="InternetService"></select>
+      </div>
+      <div>
+        <label>TechSupport</label>
+        <select id="TechSupport"></select>
+      </div>
+    </div>
+    <div class="actions">
+      <button id="predictBtn">Predict</button>
+      <button id="fillDemo">Fill Demo</button>
+      <button id="clearForm">Clear</button>
+    </div>
+    <h3>Result</h3>
+    <pre id="singleResult">—</pre>
+  </div>
+
+  <div class="card">
+    <h2>Batch Prediction (JSON)</h2>
+    <p>Paste JSON with <code>{"rows":[{...},{...}]}</code>. Use the same field names as above.</p>
+    <textarea id="batchInput" rows="8" placeholder='{"rows":[{"CustomerID":1,"Age":49,"Tenure":4,"MonthlyCharges":88.35,"TotalCharges":353.40,"Gender":"Male","ContractType":"Month-to-Month","InternetService":"Fiber Optic","TechSupport":"Yes"}]}'></textarea>
+    <div class="actions">
+      <button id="batchBtn">Predict Batch</button>
+    </div>
+    <h3>Result</h3>
+    <pre id="batchResult">—</pre>
+  </div>
+
+  <div class="card">
+    <h2>Score a CSV/Excel</h2>
+    <form id="csvForm">
+      <input type="file" id="csvFile" accept=".csv,.xlsx" />
+      <div class="actions">
+        <button type="submit">Upload & Score</button>
+      </div>
+    </form>
+    <p id="csvMsg"></p>
+  </div>
+
+<script>
+  async function refreshStatus() {
+    try {
+      const res = await fetch('/health');
+      const data = await res.json();
+      const ok = data.ok && data.model_loaded;
+      document.getElementById('status').innerHTML = `
+        <span class="pill ${ok ? 'ok' : 'err'}">${ok ? 'Model Loaded' : 'Model Missing'}</span>
+        <span class="pill">${data.scaler_loaded ? 'Scaler Loaded' : 'No Scaler'}</span>
+        <span class="pill">${data.schema_ready ? 'Schema Ready' : 'No Schema'}</span>
+        <span class="pill">UTC ${data.timestamp}</span>
+      `;
+    } catch (e) {
+      document.getElementById('status').innerHTML = '<span class="err">Could not reach /health</span>';
+    }
+  }
+
+  async function loadSchema() {
+    const defaults = {
+      Gender: ["Male","Female"],
+      ContractType: ["Month-to-Month","One year","Two year"],
+      InternetService: ["DSL","Fiber Optic","No"],
+      TechSupport: ["Yes","No"]
+    };
+    try {
+      const res = await fetch('/schema');
+      const schema = await res.json();
+      // populate selects
+      const cat = schema.categorical || {};
+      const fields = ["Gender","ContractType","InternetService","TechSupport"];
+      for (const field of fields) {
+        const select = document.getElementById(field);
+        const levels = (cat[field] && cat[field].length ? cat[field] : defaults[field]);
+        select.innerHTML = '';
+        for (const lv of levels) {
+          const opt = document.createElement('option');
+          opt.value = lv;
+          opt.textContent = lv;
+          select.appendChild(opt);
+        }
+      }
+    } catch(e) {
+      // fallback
+      const fields = ["Gender","ContractType","InternetService","TechSupport"];
+      const defaults = {
+        Gender: ["Male","Female"],
+        ContractType: ["Month-to-Month","One year","Two year"],
+        InternetService: ["DSL","Fiber Optic","No"],
+        TechSupport: ["Yes","No"]
+      };
+      for (const field of fields) {
+        const select = document.getElementById(field);
+        select.innerHTML='';
+        for (const lv of defaults[field]) {
+          const opt = document.createElement('option');
+          opt.value = lv;
+          opt.textContent = lv;
+          select.appendChild(opt);
+        }
+      }
+    }
+  }
+
+  function getFormData() {
+    return {
+      CustomerID: document.getElementById('CustomerID').value || null,
+      Age: parseFloat(document.getElementById('Age').value || 0),
+      Tenure: parseFloat(document.getElementById('Tenure').value || 0),
+      MonthlyCharges: parseFloat(document.getElementById('MonthlyCharges').value || 0),
+      TotalCharges: parseFloat(document.getElementById('TotalCharges').value || 0),
+      Gender: document.getElementById('Gender').value || '',
+      ContractType: document.getElementById('ContractType').value || '',
+      InternetService: document.getElementById('InternetService').value || '',
+      TechSupport: document.getElementById('TechSupport').value || ''
+    };
+  }
+
+  document.getElementById('predictBtn').addEventListener('click', async () => {
+    const payload = { features: getFormData() };
+    const res = await fetch('/predict', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json().catch(()=>({}));
+    document.getElementById('singleResult').textContent = JSON.stringify(data, null, 2);
+  });
+
+  document.getElementById('fillDemo').addEventListener('click', () => {
+    document.getElementById('CustomerID').value = '12345';
+    document.getElementById('Age').value = '45';
+    document.getElementById('Tenure').value = '18';
+    document.getElementById('MonthlyCharges').value = '72.50';
+    document.getElementById('TotalCharges').value = '1305.00';
+    document.getElementById('Gender').value = document.getElementById('Gender').options[0]?.value || 'Male';
+    document.getElementById('ContractType').value = 'Month-to-Month';
+    document.getElementById('InternetService').value = 'Fiber Optic';
+    document.getElementById('TechSupport').value = 'No';
+  });
+
+  document.getElementById('clearForm').addEventListener('click', () => {
+    for (const id of ['CustomerID','Age','Tenure','MonthlyCharges','TotalCharges']) {
+      document.getElementById(id).value = '';
+    }
+  });
+
+  document.getElementById('batchBtn').addEventListener('click', async () => {
+    const txt = document.getElementById('batchInput').value;
+    try {
+      const payload = JSON.parse(txt);
+      const res = await fetch('/predict', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      document.getElementById('batchResult').textContent = JSON.stringify(data, null, 2);
+    } catch(e) {
+      document.getElementById('batchResult').textContent = 'Invalid JSON';
+    }
+  });
+
+  document.getElementById('csvForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const file = document.getElementById('csvFile').files[0];
+    if (!file) { document.getElementById('csvMsg').textContent = 'Please choose a file.'; return; }
+    const fd = new FormData();
+    fd.append('file', file);
+    const res = await fetch('/score-csv', { method: 'POST', body: fd });
+    if (!res.ok) {
+      const err = await res.json().catch(()=>({error:'Failed to score'}));
+      document.getElementById('csvMsg').textContent = 'Error: ' + (err.error || res.statusText);
+      return;
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = file.name.replace(/\.(csv|xlsx)$/i, '') + '_scored.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    document.getElementById('csvMsg').textContent = 'Scored file downloaded.';
+  });
+
+  refreshStatus();
+  loadSchema();
+</script>
+</body>
+</html>
